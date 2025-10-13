@@ -70,7 +70,8 @@ def get_isolated_channel_ids(vcol):
 
 def rgb_to_luminosity(color):
     # Y = 0.299 R + 0.587 G + 0.114 B
-    return color[0] * 0.299 + color[1] * 0.587 + color[2] * 0.114
+    srgb_color = Color.from_scene_linear_to_srgb(Color(color[:3]))
+    return srgb_color[0] * 0.299 + srgb_color[1] * 0.587 + srgb_color[2] * 0.114
 
 
 def convert_rgb_to_luminosity(mesh, src_vcol, dst_vcol, dst_channel_idx, dst_all_channels=False):
@@ -92,8 +93,11 @@ def convert_rgb_to_luminosity(mesh, src_vcol, dst_vcol, dst_channel_idx, dst_all
 # 'OVERWRITE' - replace with copied channel value
 # 'PRESERVE' - keep existing alpha value
 # 'FILL' - fill alpha with 1.0
-def copy_channel(mesh, src_vcol, dst_vcol, src_channel_idx, dst_channel_idx, swap=False,
+def copy_channel(mesh, src_vcol_name, dst_vcol_name, src_channel_idx, dst_channel_idx, swap=False,
                  dst_all_channels=False, alpha_mode='PRESERVE'):
+    src_vcol = mesh.color_attributes[src_vcol_name]
+    dst_vcol = mesh.color_attributes[dst_vcol_name]
+    
     if dst_all_channels:
         color_size = len(src_vcol.data[0].color) if len(src_vcol.data) > 0 else 3
         if alpha_mode == 'OVERWRITE' or color_size < 4:
@@ -182,7 +186,7 @@ def uvs_to_color(mesh, src_uv, dst_vcol, dst_u_idx=0, dst_v_idx=1):
 def color_to_uvs(mesh, src_vcol, dst_uv, src_u_idx=0, src_v_idx=1):
     # by default copy r->u and g->v
     for loop_index, loop in enumerate(mesh.loops):
-        c = src_vcol.data[loop_index].color
+        c = Color.from_scene_linear_to_srgb(Color(src_vcol.data[loop_index].color[:3]))
         uv = [c[src_u_idx], c[src_v_idx]]
         dst_uv.data[loop_index].uv = uv
 
@@ -192,7 +196,7 @@ def color_to_uvs(mesh, src_vcol, dst_uv, src_u_idx=0, src_v_idx=1):
 def get_custom_normals(obj):
     # Not entirely sure why this works and [loop.normal for loop in obj.data.loops] doesn't work...
     # note that these normals are in world space... seems to be a huge pain to get tangent space normals
-    normals = [loop.normal for loop in [obj.data.calc_normals_split(), obj][1].data.loops]
+    normals = [loop.normal for loop in [obj.data.corner_normals, obj][1].data.loops]
 
     return normals
 
@@ -212,10 +216,6 @@ def normals_to_color(mesh, normals, dst_vcol):
 
 
 def color_to_normals(mesh, src_vcol):
-    # ensure the mesh has empty split normals
-    if not mesh.has_custom_normals:
-        mesh.create_normals_split()
-        mesh.use_auto_smooth = True
 
     # create a structure that matches the required input of the normals_split_custom_set function
     clnors = [Vector()] * len(mesh.loops)
@@ -223,7 +223,9 @@ def color_to_normals(mesh, src_vcol):
     for loop_index, loop in enumerate(mesh.loops):
         c = src_vcol.data[loop_index].color
         # remap color to normal range
-        n = Vector([remap(channel, 0.0, 1.0, -1.0, 1.0) for channel in c[0:3]])
+        
+        srgb_corrected_color = Color.from_scene_linear_to_srgb(Color((c[0], c[1], c[2])))
+        n = Vector([remap(channel, 0.0, 1.0, -1.0, 1.0) for channel in srgb_corrected_color[0:3]])
         n.normalize()
         clnors[loop_index] = n   
 
@@ -263,7 +265,7 @@ def color_to_weights(obj, src_vcol, src_channel_idx, dst_vgroup_idx):
 
     for loop_index, loop in enumerate(mesh.loops):
         vi = loop.vertex_index
-        vertex_values[vi][0] += src_vcol.data[loop_index].color[src_channel_idx]
+        vertex_values[vi][0] += Color.from_scene_linear_to_srgb(Color(src_vcol.data[loop_index].color[:3]))[src_channel_idx]
         vertex_values[vi][1] += 1
 
     # replace weights of the destination group
@@ -307,6 +309,8 @@ def quick_fill_selected(mesh, vcol, color):
             c[2] = color[2]
             vcol_data[loop_index].color = c
 
+    mesh.update()
+
 
 def fill_selected(mesh, vcol, color, active_channels):
     if mesh.use_paint_mask:
@@ -328,6 +332,8 @@ def fill_selected(mesh, vcol, color, active_channels):
         verts = mesh.vertices
 
         for loop_index, loop in enumerate(mesh.loops):
+            # "if not vertex_mask" means we have no selected vertices or faces and not in vertex and not in face select mode
+            # so in that case fill all vertices
             if not vertex_mask or verts[loop.vertex_index].select:
                 c = vcol.data[loop_index].color
                 if red_id in active_channels:
@@ -570,7 +576,7 @@ def get_validated_input(context, get_src, get_dst):
 
     # are these conditions actually possible?
     if message is None:
-        if (src_type == type_vcol or dst_type == type_vcol) and mesh.vertex_colors is None:
+        if (src_type == type_vcol or dst_type == type_vcol) and mesh.color_attributes is None:
             message = "Object has no vertex colors."
         if (src_type == type_vgroup or dst_type == type_vgroup) and obj.vertex_groups is None:
             message = "Object has no vertex groups."
@@ -580,8 +586,8 @@ def get_validated_input(context, get_src, get_dst):
     # validate src
     if get_src and message is None:
         if src_type == type_vcol:
-            if src_id in mesh.vertex_colors:
-                rv['src_vcol'] = mesh.vertex_colors[src_id]
+            if src_id in mesh.color_attributes:
+                rv['src_vcol'] = mesh.color_attributes[src_id]
                 rv['src_channel_idx'] = channel_id_to_idx(settings.src_channel_id)
             else:
                 message = "Src color layer is not valid."
@@ -603,8 +609,8 @@ def get_validated_input(context, get_src, get_dst):
     # validate dst
     if get_dst and message is None:
         if dst_type == type_vcol:
-            if dst_id in mesh.vertex_colors:
-                rv['dst_vcol'] = mesh.vertex_colors[dst_id]
+            if dst_id in mesh.color_attributes:
+                rv['dst_vcol'] = mesh.color_attributes[dst_id]
                 rv['dst_channel_idx'] = channel_id_to_idx(settings.dst_channel_id)
             else:
                 message = "Dst color layer is not valid."

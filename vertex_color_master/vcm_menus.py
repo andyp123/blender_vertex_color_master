@@ -43,13 +43,13 @@ class VERTEXCOLORMASTER_PT_MainPanel(bpy.types.Panel):
         obj = context.active_object
         settings = context.scene.vertex_color_master_settings
 
-        if not obj.data.vertex_colors.active:
+        if not obj.data.color_attributes.active_color:
             layout.label(text="No active vertex color layer")
             return
 
         # use active mesh active vcol layer name to determine whether or not
         # should we be in isolate mode or not
-        isolate = get_isolated_channel_ids(obj.data.vertex_colors.active)
+        isolate = get_isolated_channel_ids(obj.data.color_attributes.active_color)
         if isolate is not None:
             return self.draw_isolate_mode_layout(context, obj, isolate[0], isolate[1], settings)
 
@@ -103,7 +103,7 @@ class VERTEXCOLORMASTER_MT_PieMain(Menu):
         layout = self.layout
         obj = context.active_object
         settings = context.scene.vertex_color_master_settings
-        isolate = get_isolated_channel_ids(obj.data.vertex_colors.active)
+        isolate = get_isolated_channel_ids(obj.data.color_attributes.active_color)
         mode = 'STANDARD' if isolate is None else 'ISOLATE'
 
         # create top level pie layout
@@ -163,8 +163,9 @@ def draw_brush_settings(context, layout, obj, settings, mode='STANDARD', pie=Fal
         row.operator('paint.vertex_color_set', text="Fill With Value")
     else:
         row = col.row(align=True)
-        row.prop(brush, 'color', text="")
-        row.prop(brush, 'secondary_color', text="")
+
+        row.prop(settings, 'brush_color', text="")
+        row.prop(settings, 'brush_secondary_color', text="")
         row.separator()
         row.operator('vertexcolormaster.brush_colors_flip', text="", icon='FILE_REFRESH')
         row = col.row(align=False)
