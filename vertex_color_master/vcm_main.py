@@ -23,34 +23,60 @@ from mathutils import Color
 from .vcm_globals import *
 from .vcm_helpers import rgb_to_luminosity
 
+# Store properties on context.tool_settings.vertex_paint
+
 # VERTEXCOLORMASTER_Properties
 class VertexColorMasterProperties(bpy.types.PropertyGroup):
 
+    updated_brush_colors = False
+
+    def update_blender_brush_colors(self, context, updated_color, updated_secondary_color):
+        context.tool_settings.vertex_paint.brush.color = updated_color
+        context.tool_settings.vertex_paint.brush.secondary_color = updated_secondary_color
+
+        context.tool_settings.unified_paint_settings.color = updated_color
+        context.tool_settings.unified_paint_settings.secondary_color = updated_secondary_color
+
+        return None
+
     def update_active_channels(self, context):
-        if self.use_grayscale or not self.match_brush_to_active_channels:
+        if not self.match_brush_to_active_channels:
             return None
 
         active_channels = self.active_channels
 
-        # set draw color based on mask
-        draw_color = [0.0, 0.0, 0.0]
+        # calculate mask based on active channels
+        color_mask = [0.0, 0.0, 0.0]
         if red_id in active_channels:
-            draw_color[0] = 1.0
+            color_mask[0] = 1.0
         if green_id in active_channels:
-            draw_color[1] = 1.0
+            color_mask[1] = 1.0
         if blue_id in active_channels:
-            draw_color[2] = 1.0
+            color_mask[2] = 1.0
 
-        context.tool_settings.vertex_paint.brush.color = draw_color
+        if self.use_grayscale:
+            v1 = Color((self.brush_value_isolate, self.brush_value_isolate, self.brush_value_isolate))
+            v2 = Color((self.brush_secondary_value_isolate, self.brush_secondary_value_isolate, self.brush_secondary_value_isolate))
+        else:
+            v1 = self.brush_color
+            v2 = self.brush_secondary_color
+
+        updated_color = (color_mask[0] * v1.r, color_mask[1] * v1.g, color_mask[2] * v1.b)
+        updated_secondary_color = (color_mask[0] * v2.r, color_mask[1] * v2.g, color_mask[2] * v2.b)
+
+        self.update_blender_brush_colors(context, updated_color, updated_secondary_color)
 
         return None
 
     def update_brush_value_isolate(self, context):
-        brush = context.tool_settings.vertex_paint.brush
+        
         v1 = self.brush_value_isolate
         v2 = self.brush_secondary_value_isolate
-        brush.color = Color((v1, v1, v1))
-        brush.secondary_color = Color((v2, v2, v2))
+        updated_color = Color((v1, v1, v1))
+        updated_secondary_color = Color((v2, v2, v2))
+
+        if self.match_brush_to_active_channels:
+            self.update_blender_brush_colors(context, updated_color, updated_secondary_color)
 
         return None
 
@@ -68,6 +94,9 @@ class VertexColorMasterProperties(bpy.types.PropertyGroup):
         else:
             brush.color = self.brush_color
             brush.secondary_color = self.brush_secondary_color
+
+        if self.match_brush_to_active_channels:
+            self.update_blender_brush_colors(context, brush.color, brush.secondary_color)
 
         return None
 
@@ -94,17 +123,24 @@ class VertexColorMasterProperties(bpy.types.PropertyGroup):
         update=toggle_grayscale
     )
 
-    # Used only to store the color between RGBA and isolate modes
     brush_color: FloatVectorProperty(
         name="Brush Color",
         description="Brush primary color.",
-        default=(1, 0, 0)
+        default=(1.0, 0.0, 0.0),
+        min=0.0,
+        max=1.0,
+        subtype="COLOR",
+        update=update_active_channels
     )
 
     brush_secondary_color: FloatVectorProperty(
         name="Brush Secondary Color",
         description="Brush secondary color.",
-        default=(1, 0, 0)
+        default=(1.0, 0.0, 0.0),
+        min=0.0,
+        max=1.0,
+        subtype="COLOR",
+        update=update_active_channels
     )
 
     # Replacement for color in the isolate mode UI
@@ -128,16 +164,16 @@ class VertexColorMasterProperties(bpy.types.PropertyGroup):
         obj = context.active_object
         mesh = obj.data
 
-        items = [] if mesh.vertex_colors is None else [
+        items = [] if mesh.color_attributes is None else [
             ("{0} {1}".format(type_vcol, vcol.name), 
-             vcol.name, "") for vcol in mesh.vertex_colors]
+             "C: " + vcol.name, "Color Attribute") for vcol in mesh.color_attributes]
         ext = [] if obj.vertex_groups is None else [
             ("{0} {1}".format(type_vgroup, group.name),
-             "W: " + group.name, "") for group in obj.vertex_groups]
+             "VG: " + group.name, "Vertex Group") for group in obj.vertex_groups]
         items.extend(ext)
         ext = [] if mesh.uv_layers is None else [
             ("{0} {1}".format(type_uv, uv.name),
-             "UV: " + uv.name, "") for uv in mesh.uv_layers]
+             "UV: " + uv.name, "UV Map") for uv in mesh.uv_layers]
         items.extend(ext)
         ext = [("{0} {1}".format(type_normal, "Normals"), "Normals", "")]
         items.extend(ext)

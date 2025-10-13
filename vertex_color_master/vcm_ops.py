@@ -17,6 +17,7 @@
 
 # <pep8 compliant>
 
+import logging
 import bpy
 import math
 from bpy.props import *
@@ -76,6 +77,8 @@ class VERTEXCOLORMASTER_OT_Gradient(bpy.types.Operator):
         name="Start Color",
         subtype='COLOR',
         default=[1.0,0.0,0.0],
+        min=0.0,
+        max=1.0,
         description="Start color of the gradient."
     )
 
@@ -83,6 +86,8 @@ class VERTEXCOLORMASTER_OT_Gradient(bpy.types.Operator):
         name="End Color",
         subtype='COLOR',
         default=[0.0,1.0,0.0],
+        min=0.0,
+        max=1.0,
         description="End color of the gradient."
     )
 
@@ -251,7 +256,7 @@ class VERTEXCOLORMASTER_OT_Gradient(bpy.types.Operator):
                     # Use color gradient or force grayscale in isolate mode
                     start_color = line_params["colors"][0]
                     end_color = line_params["colors"][1]
-                    isolate = get_isolated_channel_ids(context.active_object.data.vertex_colors.active)
+                    isolate = get_isolated_channel_ids(context.active_object.data.color_attributes.active_color)
                     use_hue_blend = self.use_hue_blend
                     if isolate is not None:
                         start_color = [rgb_to_luminosity(start_color)] * 3
@@ -281,7 +286,7 @@ class VERTEXCOLORMASTER_OT_Gradient(bpy.types.Operator):
         end_color = self.end_color
 
         # Use color gradient or force grayscale in isolate mode
-        isolate = get_isolated_channel_ids(context.active_object.data.vertex_colors.active)
+        isolate = get_isolated_channel_ids(context.active_object.data.color_attributes.active_color)
         use_hue_blend = self.use_hue_blend
         if isolate is not None:
             start_color = [rgb_to_luminosity(start_color)] * 3
@@ -299,6 +304,8 @@ class VERTEXCOLORMASTER_OT_Gradient(bpy.types.Operator):
         else:
             self.report({'WARNING'}, "View3D not found, cannot run operator")
             return {'CANCELLED'}
+
+    #---------------------CHECKPOINT----------------------------------- 
 
 
 # Partly based on code by Bartosz Styperek
@@ -434,7 +441,7 @@ class VERTEXCOLORMASTER_OT_RandomizeMeshIslandColors(bpy.types.Operator):
         separationDiff = 1.0 if len(mesh_islands) == 0 else 1.0 / len(mesh_islands)
 
         # If we are in isolate mode, this is used to force greyscale
-        isolate = get_isolated_channel_ids(context.active_object.data.vertex_colors.active)
+        isolate = get_isolated_channel_ids(context.active_object.data.color_attributes.active_color)
 
         for index, island in enumerate(mesh_islands):
             color = Color((1, 0, 0)) # (0, 1, 1) HSV
@@ -557,7 +564,7 @@ class VERTEXCOLORMASTER_OT_RandomizeMeshIslandColorsPerChannel(bpy.types.Operato
     def execute(self, context):
         obj = context.active_object
         mesh = obj.data
-        isolate = get_isolated_channel_ids(mesh.vertex_colors.active)
+        isolate = get_isolated_channel_ids(mesh.color_attributes.active_color)
         if isolate is not None:
             self.report({'ERROR'}, "Randomise Islands Per Channel does not work in isolate mode")
             return {'CANCELLED'}
@@ -607,7 +614,7 @@ class VERTEXCOLORMASTER_OT_BlurChannel(bpy.types.Operator):
     def execute(self, context):
         obj = context.active_object
         mesh = obj.data
-        vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
+        vcol = mesh.color_attributes.active_color if mesh.color_attributes else mesh.color_attributes.new(name='Col', type='BYTE_COLOR', domain='CORNER')
         isolate = get_isolated_channel_ids(vcol)
 
         if isolate is None:
@@ -761,7 +768,6 @@ class VERTEXCOLORMASTER_OT_ColorToWeights(bpy.types.Operator):
 
         return {'FINISHED'}
 
-
 class VERTEXCOLORMASTER_OT_WeightsToColor(bpy.types.Operator):
     """Copy vertex group weights to vertex color channel"""
     bl_idname = 'vertexcolormaster.weights_to_color'
@@ -785,7 +791,6 @@ class VERTEXCOLORMASTER_OT_WeightsToColor(bpy.types.Operator):
                          vi['dst_vcol'], vi['dst_channel_idx'])
 
         return {'FINISHED'}
-
 
 class VERTEXCOLORMASTER_OT_RgbToGrayscale(bpy.types.Operator):
     """Convert the RGB color of a vertex color layer to a grayscale value"""
@@ -816,7 +821,6 @@ class VERTEXCOLORMASTER_OT_RgbToGrayscale(bpy.types.Operator):
             mesh, vi['src_vcol'], vi['dst_vcol'], vi['dst_channel_idx'], self.all_channels)
 
         return {'FINISHED'}
-
 
 class VERTEXCOLORMASTER_OT_CopyChannel(bpy.types.Operator):
     """Copy or swap channel data from one channel to another"""
@@ -849,7 +853,7 @@ class VERTEXCOLORMASTER_OT_CopyChannel(bpy.types.Operator):
             return {'FINISHED'}
 
         mesh = context.active_object.data
-        copy_channel(mesh, vi['src_vcol'], vi['dst_vcol'], vi['src_channel_idx'],
+        copy_channel(mesh, vi['src_vcol'].name, vi['dst_vcol'].name, vi['src_channel_idx'],
                      vi['dst_channel_idx'], self.swap_channels, self.all_channels)
 
         return {'FINISHED'}
@@ -914,7 +918,7 @@ class VERTEXCOLORMASTER_OT_Fill(bpy.types.Operator):
     )
 
     fill_with_color: BoolProperty(
-        name="Fill with Color",
+        name="Fill with Color(Ignores active channels)",
         description="Ignore active channels and fill with an RGB color",
         default=False
     )
@@ -923,7 +927,9 @@ class VERTEXCOLORMASTER_OT_Fill(bpy.types.Operator):
         name="Fill Color",
         subtype='COLOR',
         default=[1.0,1.0,1.0],
-        description="Color to fill vertex color data with."
+        description="Color to fill vertex color data with.",
+        min=0.0,
+        max=1.0
     )
 
     @classmethod
@@ -935,12 +941,13 @@ class VERTEXCOLORMASTER_OT_Fill(bpy.types.Operator):
         settings = context.scene.vertex_color_master_settings
 
         mesh = context.active_object.data
-        vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
+        vcol = mesh.color_attributes.active_color if mesh.color_attributes else mesh.color_attributes.new(name='Col', type='BYTE_COLOR', domain='CORNER')
 
-        isolate_mode = get_isolated_channel_ids(vcol) is not None
+        vcol_id_channel_id = get_isolated_channel_ids(vcol)
+        isolate_mode = vcol_id_channel_id is not None
 
         if self.fill_with_color or isolate_mode:
-            active_channels = ['R', 'G', 'B']
+            active_channels = vcol_id_channel_id[1] if isolate_mode else ['R', 'G', 'B']
             color = [self.value] * 4 if isolate_mode else self.fill_color
             fill_selected(mesh, vcol, color, active_channels)
         else:
@@ -976,7 +983,7 @@ class VERTEXCOLORMASTER_OT_Invert(bpy.types.Operator):
         settings = context.scene.vertex_color_master_settings
 
         mesh = context.active_object.data
-        vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
+        vcol = mesh.color_attributes.active_color if mesh.color_attributes else mesh.color_attributes.new(name='Col', type='BYTE_COLOR', domain='CORNER')
         active_channels = settings.active_channels if get_isolated_channel_ids(vcol) is None else ['R', 'G', 'B']
 
         invert_selected(mesh, vcol, active_channels)
@@ -1010,7 +1017,7 @@ class VERTEXCOLORMASTER_OT_Posterize(bpy.types.Operator):
         steps = self.steps - 1
 
         mesh = context.active_object.data
-        vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
+        vcol = mesh.color_attributes.active_color if mesh.color_attributes else mesh.color_attributes.new(name='Col', type='BYTE_COLOR', domain='CORNER')
         active_channels = settings.active_channels if get_isolated_channel_ids(vcol) is None else ['R', 'G', 'B']
 
         posterize_selected(mesh, vcol, steps, active_channels)
@@ -1085,7 +1092,7 @@ class VERTEXCOLORMASTER_OT_Remap(bpy.types.Operator):
         settings = context.scene.vertex_color_master_settings
 
         mesh = context.active_object.data
-        vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
+        vcol = mesh.color_attributes.active_color if mesh.color_attributes else mesh.color_attributes.new(name='Col', type='BYTE_COLOR', domain='CORNER')
         self.isolate_mode = True if get_isolated_channel_ids(vcol) is not None else False
         self.active_channels = settings.active_channels if not self.isolate_mode else {'R', 'G', 'B'}
         
@@ -1093,7 +1100,7 @@ class VERTEXCOLORMASTER_OT_Remap(bpy.types.Operator):
 
     def execute(self, context):
         mesh = context.active_object.data
-        vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
+        vcol = mesh.color_attributes.active_color if mesh.color_attributes else mesh.color_attributes.new(name='Col', type='BYTE_COLOR', domain='CORNER')
 
         remap_selected(mesh, vcol, self.min0, self.max0, self.min1, self.max1, self.active_channels)
 
@@ -1121,20 +1128,31 @@ class VERTEXCOLORMASTER_OT_EditBrushSettings(bpy.types.Operator):
     def execute(self, context):
         # In case the user is using another brush, always revert to Draw
         # to avoid messing up the settings of other brushes.
+
+        settings = context.scene.vertex_color_master_settings
         brush = bpy.data.brushes['Draw']
 
         # This changed between Blender 2.79 -> 2.80, but keeping blur here
         if self.blend_mode == 'BLUR':
             brush = bpy.data.brushes['Blur']
+            context.tool_settings.vertex_paint.brush.vertex_tool = 'BLUR'
+            context.tool_settings.vertex_paint.brush.blend = 'MIX'
         else:
             brush.vertex_tool = 'DRAW'
             brush.blend = self.blend_mode
+            context.tool_settings.vertex_paint.brush.vertex_tool = 'DRAW'
+            context.tool_settings.vertex_paint.brush.blend = self.blend_mode
+            context.tool_settings.unified_paint_settings.color = brush.color
+            context.tool_settings.unified_paint_settings.secondary_color = brush.secondary_color
+            context.tool_settings.unified_paint_settings.strength = brush.strength
 
         # Copy brush colors
         prev_brush = context.tool_settings.vertex_paint.brush
         brush.color = prev_brush.color
         brush.secondary_color = prev_brush.secondary_color
-        context.tool_settings.vertex_paint.brush = brush
+        brush.strength = prev_brush.strength
+        
+        context.tool_settings.vertex_paint.brush.strength = brush.strength
 
         return {'FINISHED'}
 
@@ -1149,6 +1167,8 @@ class VERTEXCOLORMASTER_OT_QuickFill(bpy.types.Operator):
         name="Fill Color",
         subtype='COLOR',
         default=[1.0,1.0,1.0],
+        min=0.0,
+        max=1.0,
         description="Color to fill vertex color data with."
     )
 
@@ -1161,12 +1181,11 @@ class VERTEXCOLORMASTER_OT_QuickFill(bpy.types.Operator):
         settings = context.scene.vertex_color_master_settings
 
         mesh = context.active_object.data
-        vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
+        vcol = mesh.color_attributes.active_color if mesh.color_attributes else mesh.color_attributes.new(name='Col', type='BYTE_COLOR', domain='CORNER')
 
         quick_fill_selected(mesh, vcol, self.fill_color)
 
         return {'FINISHED'}
-
 
 class VERTEXCOLORMASTER_OT_IsolateChannel(bpy.types.Operator):
     """Isolate a specific channel to paint in grayscale"""
@@ -1190,30 +1209,27 @@ class VERTEXCOLORMASTER_OT_IsolateChannel(bpy.types.Operator):
         obj = context.active_object
         mesh = obj.data
 
-        if not mesh.vertex_colors:
+        if not mesh.color_attributes:
             self.report({'ERROR'}, "Mesh has no vertex color layer to isolate.")
             return {'FINISHED'}
 
         # get the vcol and channel to isolate
         # create empty vcol using name template
-        vcol = mesh.vertex_colors.active
+        vcol = mesh.color_attributes.active_color
         iso_vcol_id = "{0}_{1}_{2}".format(isolate_mode_name_prefix, self.src_channel_id, vcol.name)
-        if iso_vcol_id in mesh.vertex_colors:
+        if iso_vcol_id in mesh.color_attributes:
             error = "{0} Channel has already been isolated to {1}. Apply or Discard before isolating again.".format(self.src_channel_id, iso_vcol_id)
             self.report({'ERROR'}, error)
             return {'FINISHED'}
 
-        iso_vcol = mesh.vertex_colors.new()
+        iso_vcol = mesh.color_attributes.new(name='Col', type='BYTE_COLOR', domain='CORNER')
         iso_vcol.name = iso_vcol_id
         channel_idx = channel_id_to_idx(self.src_channel_id)
 
-        copy_channel(mesh, vcol, iso_vcol, channel_idx, channel_idx, dst_all_channels=True, alpha_mode='FILL')
-        mesh.vertex_colors.active = iso_vcol
-        brush = context.tool_settings.vertex_paint.brush
-        settings.brush_color = brush.color
-        settings.brush_secondary_color = brush.secondary_color
-        brush.color = [settings.brush_value_isolate] * 3
-        brush.secondary_color = [settings.brush_secondary_value_isolate] * 3
+        copy_channel(mesh, vcol.name, iso_vcol.name, channel_idx, channel_idx, dst_all_channels=True, alpha_mode='FILL')
+        mesh.color_attributes.active_color = iso_vcol
+
+        settings.update_brush_value_isolate(context)
 
         return {'FINISHED'}
 
@@ -1233,8 +1249,8 @@ class VERTEXCOLORMASTER_OT_ApplyIsolatedChannel(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         obj = context.active_object
-        if obj is not None and obj.type == 'MESH' and obj.data.vertex_colors:
-            vcol = obj.data.vertex_colors.active
+        if obj is not None and obj.type == 'MESH' and obj.data.color_attributes:
+            vcol = obj.data.color_attributes.active_color
             # operator will not work if the active vcol name doesn't match the right template
             vcol_info = get_isolated_channel_ids(vcol)
             return vcol_info is not None
@@ -1243,19 +1259,16 @@ class VERTEXCOLORMASTER_OT_ApplyIsolatedChannel(bpy.types.Operator):
         settings = context.scene.vertex_color_master_settings
         mesh = context.active_object.data
 
-        iso_vcol = mesh.vertex_colors.active
-
-        brush = context.tool_settings.vertex_paint.brush
-        brush.color = settings.brush_color
-        brush.secondary_color = settings.brush_secondary_color
+        iso_vcol = mesh.color_attributes.active_color
 
         if self.discard:
-            mesh.vertex_colors.remove(iso_vcol)
+            mesh.color_attributes.remove(iso_vcol)
+            settings.update_active_channels(context)
             return {'FINISHED'}
 
         vcol_info = get_isolated_channel_ids(iso_vcol)
 
-        vcol = mesh.vertex_colors[vcol_info[0]]
+        vcol = mesh.color_attributes[vcol_info[0]]
         channel_idx = channel_id_to_idx(vcol_info[1])
 
         if vcol is None:
@@ -1264,12 +1277,16 @@ class VERTEXCOLORMASTER_OT_ApplyIsolatedChannel(bpy.types.Operator):
             return {'FINISHED'}
 
         # assuming iso_vcol has only grayscale data, RGB are equal, so copy from R
-        copy_channel(mesh, iso_vcol, vcol, 0, channel_idx)
-        mesh.vertex_colors.active = vcol
-        mesh.vertex_colors.remove(iso_vcol)
+        # copy_channel(mesh, iso_vcol.name, vcol.name, 0, channel_idx)
+        # ^ this is not the correct assumption because when we isolate a channel and fill it with a specific color
+        # if it is not the red channel we apply the wrong channel into our color attribute
+        copy_channel(mesh, iso_vcol.name, vcol.name, channel_idx, channel_idx)
+        mesh.color_attributes.active_color = vcol
+        mesh.color_attributes.remove(iso_vcol)
+
+        settings.update_active_channels(context)
 
         return {'FINISHED'}
-
 
 # This also supports value flipping, but otherwise can be# replaced in UI with paint.brush_colors_flip
 class VERTEXCOLORMASTER_OT_FlipBrushColors(bpy.types.Operator):
@@ -1288,7 +1305,7 @@ class VERTEXCOLORMASTER_OT_FlipBrushColors(bpy.types.Operator):
 
         obj = context.active_object
         if context.object.mode == 'VERTEX_PAINT' and obj is not None and obj.type == 'MESH' \
-            and get_isolated_channel_ids(context.active_object.data.vertex_colors.active) is not None \
+            and get_isolated_channel_ids(context.active_object.data.color_attributes.active_color) is not None \
             or settings.use_grayscale:
                 v1 = settings.brush_value_isolate
                 v2 = settings.brush_secondary_value_isolate
@@ -1297,8 +1314,10 @@ class VERTEXCOLORMASTER_OT_FlipBrushColors(bpy.types.Operator):
                 brush.color = Color((v2, v2, v2))
                 brush.secondary_color = Color((v1, v1, v1))
         else:
-            color = Color(brush.color)
-            brush.color = brush.secondary_color
-            brush.secondary_color = color
+            color = Color(settings.brush_color)
+            settings.brush_color = settings.brush_secondary_color
+            settings.brush_secondary_color = color
+
+        settings.update_active_channels(context)
 
         return {'FINISHED'}
