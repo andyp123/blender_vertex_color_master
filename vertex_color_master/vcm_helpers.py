@@ -448,6 +448,53 @@ def remap_selected(mesh, vcol, min0, max0, min1, max1, active_channels):
     mesh.update()
 
 
+def get_vcol_channel_range(mesh, vcol, active_channels):
+    min_val = float('inf')
+    max_val = float('-inf')
+
+    if mesh.use_paint_mask:
+        selected_faces = [face for face in mesh.polygons if face.select]
+        for face in selected_faces:
+            for loop_index in face.loop_indices:
+                c = vcol.data[loop_index].color
+                if red_id in active_channels:
+                    min_val = min(min_val, c[0])
+                    max_val = max(max_val, c[0])
+                if green_id in active_channels:
+                    min_val = min(min_val, c[1])
+                    max_val = max(max_val, c[1])
+                if blue_id in active_channels:
+                    min_val = min(min_val, c[2])
+                    max_val = max(max_val, c[2])
+                if alpha_id in active_channels:
+                    min_val = min(min_val, c[3])
+                    max_val = max(max_val, c[3])
+    else:
+        vertex_mask = True if mesh.use_paint_mask_vertex else False
+        verts = mesh.vertices
+
+        for loop_index, loop in enumerate(mesh.loops):
+            if not vertex_mask or verts[loop.vertex_index].select:
+                c = vcol.data[loop_index].color
+                if red_id in active_channels:
+                    min_val = min(min_val, c[0])
+                    max_val = max(max_val, c[0])
+                if green_id in active_channels:
+                    min_val = min(min_val, c[1])
+                    max_val = max(max_val, c[1])
+                if blue_id in active_channels:
+                    min_val = min(min_val, c[2])
+                    max_val = max(max_val, c[2])
+                if alpha_id in active_channels:
+                    min_val = min(min_val, c[3])
+                    max_val = max(max_val, c[3])
+
+    if min_val == float('inf'):
+        return (0.0, 1.0)
+
+    return (min_val, max_val)
+
+
 def adjust_hsv(mesh, vcol, h_offset, s_offset, v_offset, colorize):
     if mesh.use_paint_mask:
         selected_faces = [face for face in mesh.polygons if face.select]
