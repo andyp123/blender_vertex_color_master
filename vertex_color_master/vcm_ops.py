@@ -1060,6 +1060,12 @@ class VERTEXCOLORMASTER_OT_Remap(bpy.types.Operator):
         default=False,
     )
 
+    use_auto_range: BoolProperty(
+        name="Auto Range",
+        description="Use the min/max values from the active channels as the source range",
+        default=False,
+    )
+
     def draw(self, context):
         layout = self.layout
 
@@ -1068,9 +1074,13 @@ class VERTEXCOLORMASTER_OT_Remap(bpy.types.Operator):
             row = col.row(align=True)
             row.prop(self, 'active_channels')
 
-        layout.label(text="Input Range")
-        layout.prop(self, 'min0', text="Min", slider=True)
-        layout.prop(self, 'max0', text="Max", slider=True)
+        layout.prop(self, 'use_auto_range')
+
+        col = layout.column()
+        col.enabled = not self.use_auto_range
+        col.label(text="Input Range")
+        col.prop(self, 'min0', text="Min", slider=True)
+        col.prop(self, 'max0', text="Max", slider=True)
 
         layout.label(text="Output Range")
         layout.prop(self, 'min1', text="Min", slider=True)
@@ -1088,6 +1098,11 @@ class VERTEXCOLORMASTER_OT_Remap(bpy.types.Operator):
         vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
         self.isolate_mode = True if get_isolated_channel_ids(vcol) is not None else False
         self.active_channels = settings.active_channels if not self.isolate_mode else {'R', 'G', 'B'}
+
+        if self.use_auto_range:
+            min0, max0 = get_vcol_channel_range(mesh, vcol, self.active_channels)
+            self.min0 = min0
+            self.max0 = max0
         
         return self.execute(context)
 
@@ -1095,7 +1110,14 @@ class VERTEXCOLORMASTER_OT_Remap(bpy.types.Operator):
         mesh = context.active_object.data
         vcol = mesh.vertex_colors.active if mesh.vertex_colors else mesh.vertex_colors.new()
 
-        remap_selected(mesh, vcol, self.min0, self.max0, self.min1, self.max1, self.active_channels)
+        if self.use_auto_range:
+            min0, max0 = get_vcol_channel_range(mesh, vcol, self.active_channels)
+            self.min0 = min0
+            self.max0 = max0
+        else:
+            min0, max0 = self.min0, self.max0
+
+        remap_selected(mesh, vcol, min0, max0, self.min1, self.max1, self.active_channels)
 
         return {'FINISHED'}
 
